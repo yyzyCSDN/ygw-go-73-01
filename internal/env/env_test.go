@@ -34,6 +34,9 @@ func TestEnvCollectAndRead(t *testing.T) {
 	if len(samples) != 3 {
 		t.Fatalf("samples = %d", len(samples))
 	}
+	if provider.OpenCount() != 0 {
+		t.Fatalf("open = %d", provider.OpenCount())
+	}
 	values := make(map[string]model.EnvSample)
 	for rackID, ptr := range samples {
 		values[rackID] = *ptr
@@ -92,10 +95,12 @@ func TestEnvSnapshotMerge(t *testing.T) {
 
 func TestSessionProvider(t *testing.T) {
 	provider := NewProvider(2)
-	if _, err := provider.Open("R01", 1); err != nil {
+	first, err := provider.Open("R01", 1)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.Open("R02", 1); err != nil {
+	second, err := provider.Open("R02", 1)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := provider.Open("R03", 1); err == nil {
@@ -106,6 +111,13 @@ func TestSessionProvider(t *testing.T) {
 	}
 	if provider.Pending("R01") != true {
 		t.Fatal("R01 should be pending")
+	}
+	errs := provider.Drain([]string{first.ID, second.ID})
+	if len(errs) != 0 {
+		t.Fatalf("errs = %v", errs)
+	}
+	if provider.OpenCount() != 0 || provider.Pending("R01") {
+		t.Fatal("drain failed")
 	}
 	if err := provider.Close("missing"); err == nil {
 		t.Fatal("missing close should fail")

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	"idcpowercooling/internal/dedup"
 	"idcpowercooling/internal/model"
@@ -14,6 +15,12 @@ var (
 	ErrUnknownAlarm = errors.New("unknown alarm")
 	ErrNotifier     = errors.New("notification delivery failed")
 )
+
+// notifyMaxAttempts bounds the synchronous retry count when a notification
+// delivery fails. A failed delivery is never marked as dedup-handled, so the
+// next sampling cycle reattempts until it succeeds — a linked alarm (e.g. a
+// cooling stop raising room temperature) must never be silently lost.
+const notifyMaxAttempts = 3
 
 type Manager struct {
 	mu            sync.Mutex
@@ -83,9 +90,33 @@ func (m *Manager) Notify(kind string, rackID string, deviceID string, level stri
 	}
 	m.alarms[alarmID] = alarm
 	m.mu.Unlock()
-	_ = m.notifier.Send(kind, rackID, deviceID, level, message)
+	// The alarm is now persisted in m.alarms, so it is visible via AlarmList()
+	// even if every delivery attempt fails. Delivery errors are reported
+	// truthfully and retried; on failure the dedup entry is NOT marked, so the
+	// next sampling cycle reattempts until someone is guaranteed to be notified.
+	if err := m.sendWithRetry(kind, rackID, deviceID, level, message); err != nil {
+		return fmt.Errorf("%w: %v", ErrNotifier, err)
+	}
 	m.store.Mark(key, seq)
 	return nil
+}
+
+// sendWithRetry delivers the notification with a bounded number of synchronous
+// retries using an exponential backoff. The error from the final attempt is
+// returned so the caller can surface it; it is never silently swallowed.
+func (m *Manager) sendWithRetry(kind string, rackID string, deviceID string, level string, message string) error {
+	var lastErr error
+	for attempt := 1; attempt <= notifyMaxAttempts; attempt++ {
+		err := m.notifier.Send(kind, rackID, deviceID, level, message)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if attempt < notifyMaxAttempts {
+			time.Sleep(time.Duration(attempt) * 50 * time.Millisecond)
+		}
+	}
+	return lastErr
 }
 
 func (m *Manager) NotifyPower(kind string, rackID string, level string, message string, seq uint64) error {

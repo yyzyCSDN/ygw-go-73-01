@@ -112,11 +112,15 @@ func (m *Manager) Evaluate(samples map[string]model.EnvSample, seq uint64) []err
 		m.applyUnitState(reading.RackID, units, state, reading.TempC, seq)
 		if state == model.UnitStateDegraded && m.alarm != nil {
 			message := fmt.Sprintf("rack %s temperature %.1f exceeds degraded threshold", reading.RackID, reading.TempC)
-			_ = m.alarm.NotifyCooling(model.AlarmKindCooling, reading.RackID, model.AlarmLevelCritical, message, seq)
+			if err := m.alarm.NotifyCooling(model.AlarmKindCooling, reading.RackID, model.AlarmLevelCritical, message, seq); err != nil {
+				errs = append(errs, fmt.Errorf("cooling alarm delivery failed for rack %s: %w", reading.RackID, err))
+			}
 		}
 		if state == model.UnitStateHighTemp && m.alarm != nil {
 			message := fmt.Sprintf("rack %s temperature %.1f above setpoint", reading.RackID, reading.TempC)
-			_ = m.alarm.NotifyCooling(model.AlarmKindCooling, reading.RackID, model.AlarmLevelWarning, message, seq)
+			if err := m.alarm.NotifyCooling(model.AlarmKindCooling, reading.RackID, model.AlarmLevelWarning, message, seq); err != nil {
+				errs = append(errs, fmt.Errorf("cooling alarm delivery failed for rack %s: %w", reading.RackID, err))
+			}
 		}
 	}
 	return errs

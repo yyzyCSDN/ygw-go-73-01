@@ -1,6 +1,7 @@
 package cooling
 
 import (
+	"errors"
 	"testing"
 
 	"idcpowercooling/internal/model"
@@ -123,5 +124,48 @@ func TestRecoveryPlanMerge(t *testing.T) {
 	attention := UnitsNeedingAttention(units)
 	if len(attention) != 1 {
 		t.Fatalf("attention = %+v", attention)
+	}
+}
+
+// failingAlarmSink records calls and always reports a delivery failure,
+// standing in for a broken alarm linkage (e.g. a cooling stop triggering a
+// notification that cannot be delivered).
+type failingAlarmSink struct {
+	calls int
+}
+
+func (f *failingAlarmSink) NotifyCooling(kind string, rackID string, level string, message string, seq uint64) error {
+	f.calls++
+	return errAlarmLinkageDown
+}
+
+var errAlarmLinkageDown = errors.New("alarm linkage offline")
+
+// TestCoolingEvaluateSurfacesAlarmDeliveryFailure guards the linked-alarm
+// path: when NotifyCooling fails, Evaluate must surface that failure in its
+// returned errors instead of swallowing it, so the sampling cycle (and the
+// HTTP layer) reports the fault.
+func TestCoolingEvaluateSurfacesAlarmDeliveryFailure(t *testing.T) {
+	sink := &failingAlarmSink{}
+	m := NewManager(sink)
+	_ = m.RegisterUnit(model.NewACUnit("AC01", "R01", "a", 22))
+	samples := map[string]model.EnvSample{
+		"R01": model.NewEnvSample("R01", 27, 55, 1), // degraded (27-22=5 >= 4)
+	}
+	errs := m.Evaluate(samples, 1)
+	if len(errs) == 0 {
+		t.Fatal("alarm delivery failure must be surfaced in Evaluate errors, not swallowed")
+	}
+	if sink.calls == 0 {
+		t.Fatal("NotifyCooling should have been attempted for a degraded rack")
+	}
+	found := false
+	for _, e := range errs {
+		if errors.Is(e, errAlarmLinkageDown) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("returned errors must wrap the linkage error, got %v", errs)
 	}
 }
