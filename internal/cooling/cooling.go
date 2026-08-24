@@ -135,6 +135,15 @@ func (m *Manager) raiseUnitAlarm(state string, reading RackReading, seq uint64) 
 
 func (m *Manager) ApplySwitch(seq uint64, unitIDs []string, state string) error {
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	// Merge against the latest switch sequence: a redundant/late-arriving switch
+	// result whose seq predates the current sequence must not overwrite the
+	// newest state. Otherwise boundary units whose backup switch already took
+	// effect get reverted to the stale sequence, leaving them stalled without
+	// backup and short on cooling capacity.
+	if seq < m.seq {
+		return fmt.Errorf("%w: current %d incoming %d", ErrStaleSwitch, m.seq, seq)
+	}
 	m.seq = seq
 	for _, id := range unitIDs {
 		unit, ok := m.units[id]
@@ -147,7 +156,6 @@ func (m *Manager) ApplySwitch(seq uint64, unitIDs []string, state string) error 
 		}
 		m.units[id] = unit
 	}
-	m.mu.Unlock()
 	return nil
 }
 

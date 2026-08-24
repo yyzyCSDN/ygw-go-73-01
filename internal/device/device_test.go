@@ -142,3 +142,15 @@ func TestDevicePoll(t *testing.T) {
 		t.Fatal("D1 should be online")
 	}
 }
+
+func TestDeviceRecoveryError(t *testing.T) {
+	capSink := newTestCapSink()
+	alarm := newTestDevAlarm()
+	alarm.failRecover = true
+	r := NewRegistry(capSink, alarm)
+	_ = r.RegisterRack("R01")
+	_ = r.Register(model.NewDevice("D1", "R01", "a", 2))
+	if err := r.Recover("D1", 5); err == nil {
+		t.Fatal("recover writeback error must be propagated")
+	}
+}

@@ -101,6 +101,47 @@ func TestEvaluateHelpers(t *testing.T) {
 	}
 }
 
+func TestApplySwitchMergesByLatestSeq(t *testing.T) {
+	sink := &testAlarmSink{}
+	m := NewManager(sink)
+	_ = m.RegisterUnit(model.NewACUnit("AC01", "R01", "a", 22))
+	_ = m.RegisterUnit(model.NewACUnit("AC02", "R01", "b", 22))
+
+	// Boundary unit AC02 is switched to backup at the latest sequence (seq 9).
+	if err := m.ApplySwitch(9, []string{"AC02"}, model.UnitModeBackup); err != nil {
+		t.Fatal(err)
+	}
+	ac02, _ := m.UnitState("AC02")
+	if !ac02.OnBackup() {
+		t.Fatalf("AC02 should be on backup: %+v", ac02)
+	}
+	if m.CurrentSeq() != 9 {
+		t.Fatalf("seq = %d", m.CurrentSeq())
+	}
+
+	// A redundant switch result carrying the older sequence arrives and must
+	// not overwrite the latest backup switch. The boundary unit stays on backup.
+	if err := m.ApplySwitch(7, []string{"AC01", "AC02"}, model.UnitModeAuto); err == nil {
+		t.Fatal("stale switch result should be rejected")
+	}
+	ac02, _ = m.UnitState("AC02")
+	if !ac02.OnBackup() {
+		t.Fatalf("AC02 reverted by stale switch: %+v", ac02)
+	}
+	if m.CurrentSeq() != 9 {
+		t.Fatalf("seq regressed to %d", m.CurrentSeq())
+	}
+
+	// A fresh result at the latest sequence is applied and merged normally.
+	if err := m.ApplySwitch(10, []string{"AC01"}, model.UnitModeBackup); err != nil {
+		t.Fatal(err)
+	}
+	ac01, _ := m.UnitState("AC01")
+	if !ac01.OnBackup() {
+		t.Fatalf("AC01 should be on backup: %+v", ac01)
+	}
+}
+
 func TestRecoveryPlanMerge(t *testing.T) {
 	first := RecoveryPlan{RackID: "R01", UnitIDs: []string{"A", "B"}, Seq: 1}
 	second := RecoveryPlan{RackID: "R01", UnitIDs: []string{"C"}, Seq: 2}

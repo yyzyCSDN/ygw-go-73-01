@@ -72,6 +72,13 @@ func TestAlarmReadingsAndDeviceStates(t *testing.T) {
 	if !ok || got.Online {
 		t.Fatalf("device = %+v ok = %v", got, ok)
 	}
+	if err := m.ApplyDeviceRack("D1", "R03", 4); err != nil {
+		t.Fatal(err)
+	}
+	rack, ok := m.DeviceRack("D1")
+	if !ok || rack != "R03" {
+		t.Fatalf("rack = %s ok = %v", rack, ok)
+	}
 }
 
 type testReader struct {
@@ -132,6 +139,12 @@ func TestRecoveryAfterRestart(t *testing.T) {
 	alarms := m.AlarmList()
 	if len(alarms) != 1 || alarms[0].DeviceID != "D1" {
 		t.Fatalf("alarms = %+v", alarms)
+	}
+	if err := m.RecoverAfterRestart(&model.DeviceSnapshot{Seq: 4, Devices: map[string]model.Device{"D1": model.NewDevice("D1", "R01", "a", 2).WithHealthy(false, 4)}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.AlarmList()) != 1 {
+		t.Fatalf("stale recovery re-raised: %+v", m.AlarmList())
 	}
 	if StaleSnapshot(&model.DeviceSnapshot{Seq: 5}, &model.DeviceSnapshot{Seq: 4}) != true {
 		t.Fatal("stale snapshot check wrong")
