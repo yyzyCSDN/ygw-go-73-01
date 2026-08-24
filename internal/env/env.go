@@ -93,12 +93,19 @@ func (s *Sampler) Collect(seq uint64) (map[string]*model.EnvSample, error) {
 
 func (s *Sampler) ApplyReadings(readings map[string]model.EnvSample, seq uint64) error {
 	s.mu.Lock()
-	for rackID, sample := range readings {
-		s.readings[rackID] = sample
+	// Merge by seq-wins so a stale or partial sampling round cannot clobber
+	// the freshest reading already stored for a rack (e.g. a boundary rack
+	// whose latest sample arrives out of order or is missing this round).
+	merged := MergeReadings(s.readings, readings, seq)
+	s.readings = merged
+	if seq > s.seq {
+		s.seq = seq
 	}
-	s.seq = seq
 	s.mu.Unlock()
-	return s.alarm.ApplyReadings(readings, seq)
+	// Forward the merged freshest readings so downstream (alarm state) sees
+	// the latest result rather than a stale or partial snapshot that would
+	// erase a boundary rack's temperature from the state table.
+	return s.alarm.ApplyReadings(merged, seq)
 }
 
 func (s *Sampler) Read(rackID string) (*model.EnvSample, bool) {

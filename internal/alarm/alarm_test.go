@@ -72,6 +72,44 @@ func TestAlarmReadingsAndDeviceStates(t *testing.T) {
 	if !ok || got.Online {
 		t.Fatalf("device = %+v ok = %v", got, ok)
 	}
+	if err := m.ApplyDeviceRack("D1", "R03", 4); err != nil {
+		t.Fatal(err)
+	}
+	rack, ok := m.DeviceRack("D1")
+	if !ok || rack != "R03" {
+		t.Fatalf("rack = %s ok = %v", rack, ok)
+	}
+}
+
+// TestBoundaryRackSurvivesPartialReadings reproduces the field symptom: after
+// sampling, a boundary rack's temperature still shows empty in the state table.
+// The cause was ApplyReadings replacing the whole rackState map with a partial
+// sampling snapshot, erasing racks absent from that round. Merge must be
+// latest-wins so a boundary rack keeps its most recent sample.
+func TestBoundaryRackSurvivesPartialReadings(t *testing.T) {
+	store := dedup.NewStore(16)
+	m := NewManager(store, NewNotifyLog(8))
+	full := map[string]model.EnvSample{
+		"R01": model.NewEnvSample("R01", 25, 50, 1),
+		"R06": model.NewEnvSample("R06", 27, 55, 1), // boundary rack, over temp
+	}
+	if err := m.ApplyReadings(full, 1); err != nil {
+		t.Fatal(err)
+	}
+	// A later partial round omits the boundary rack; it must not be erased.
+	if err := m.ApplyReadings(map[string]model.EnvSample{
+		"R01": model.NewEnvSample("R01", 20, 40, 2),
+	}, 2); err != nil {
+		t.Fatal(err)
+	}
+	edge, ok := m.RackState("R06")
+	if !ok || !edge.Collected || edge.TempC != 27 {
+		t.Fatalf("boundary rack R06 lost from state table: %+v ok=%v", edge, ok)
+	}
+	r01, _ := m.RackState("R01")
+	if r01.TempC != 20 || r01.Seq != 2 {
+		t.Fatalf("R01 not updated to latest: %+v", r01)
+	}
 }
 
 type testReader struct {
@@ -132,6 +170,12 @@ func TestRecoveryAfterRestart(t *testing.T) {
 	alarms := m.AlarmList()
 	if len(alarms) != 1 || alarms[0].DeviceID != "D1" {
 		t.Fatalf("alarms = %+v", alarms)
+	}
+	if err := m.RecoverAfterRestart(&model.DeviceSnapshot{Seq: 4, Devices: map[string]model.Device{"D1": model.NewDevice("D1", "R01", "a", 2).WithHealthy(false, 4)}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.AlarmList()) != 1 {
+		t.Fatalf("stale recovery re-raised: %+v", m.AlarmList())
 	}
 	if StaleSnapshot(&model.DeviceSnapshot{Seq: 5}, &model.DeviceSnapshot{Seq: 4}) != true {
 		t.Fatal("stale snapshot check wrong")

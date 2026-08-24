@@ -15,6 +15,9 @@ func TestServiceSamplingCycle(t *testing.T) {
 	if len(racks) != 6 {
 		t.Fatalf("racks = %d", len(racks))
 	}
+	if svc.OpenSessions() != 0 {
+		t.Fatalf("open = %d", svc.OpenSessions())
+	}
 	if svc.SampleWriteback(2).Seq != 2 {
 		t.Fatalf("writeback = %+v", svc.SampleWriteback(2))
 	}

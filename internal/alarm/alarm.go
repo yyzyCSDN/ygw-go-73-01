@@ -145,9 +145,18 @@ func (m *Manager) Ack(id string) error {
 
 func (m *Manager) ApplyReadings(samples map[string]model.EnvSample, seq uint64) error {
 	m.mu.Lock()
-	m.rackState = samples
+	// Merge by seq-wins instead of replacing the whole map: a partial or
+	// stale sampling round must not erase the freshest state already held
+	// for a rack (e.g. a boundary rack missing from this round).
+	if m.rackState == nil {
+		m.rackState = make(map[string]model.EnvSample)
+	}
 	for rackID, sample := range samples {
-		m.rackSeq[rackID] = sample.Seq
+		existing, ok := m.rackState[rackID]
+		if !ok || !sample.StaleThan(existing) {
+			m.rackState[rackID] = sample
+			m.rackSeq[rackID] = sample.Seq
+		}
 	}
 	m.mu.Unlock()
 	return nil
