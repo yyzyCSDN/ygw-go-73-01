@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>IDCPowerCooling 数据中心供配电与暖通监控</title>
+<style>
+body { font-family: "Microsoft YaHei", sans-serif; margin: 0; background: #f2f4f7; color: #1c2733; }
+header { background: #10263f; color: #fff; padding: 14px 22px; display: flex; justify-content: space-between; align-items: center; }
+header h1 { font-size: 18px; margin: 0; }
+#status { font-size: 13px; padding: 6px 12px; border-radius: 12px; background: #2e7d32; }
+main { padding: 18px 22px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+section { background: #fff; border-radius: 8px; padding: 14px 16px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+section h2 { font-size: 15px; margin: 0 0 10px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e4e8ee; }
+th { color: #5b6775; font-weight: 600; }
+.btn { display: inline-block; margin: 4px 6px 4px 0; padding: 7px 14px; border: 0; border-radius: 5px; background: #1f6feb; color: #fff; cursor: pointer; font-size: 13px; }
+.btn.secondary { background: #6b7683; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+.badge.ok { background: #d9f2dc; color: #1e6b2c; }
+.badge.warn { background: #fff2cc; color: #8a6d00; }
+.badge.crit { background: #fbdcdc; color: #a12525; }
+#log { max-height: 240px; overflow: auto; font-size: 12px; font-family: Consolas, monospace; }
+#log div { padding: 3px 0; border-bottom: 1px dashed #e4e8ee; }
+</style>
+</head>
+<body>
+<header>
+<h1>IDCPowerCooling 数据中心供配电与暖通监控</h1>
+<span id="status">连接中</span>
+</header>
+<main>
+<div class="toolbar">
+<button class="btn" onclick="runSample()">立即采样</button>
+<button class="btn secondary" onclick="simulateLoss()">模拟市电失电</button>
+<button class="btn secondary" onclick="simulateRestore()">模拟市电恢复</button>
+<button class="btn secondary" onclick="refreshAll()">刷新</button>
+</div>
+<div class="grid">
+<section>
+<h2>机柜容量与环境</h2>
+<table>
+<thead><tr><th>机柜</th><th>容量 kW</th><th>已用 kW</th><th>温度</th><th>湿度</th><th>状态</th></tr></thead>
+<tbody id="rackRows"></tbody>
+</table>
+</section>
+<section>
+<h2>配电与空调</h2>
+<div id="powerBox">加载中</div>
+<div id="coolBox">加载中</div>
+</section>
+<section>
+<h2>告警</h2>
+<table>
+<thead><tr><th>告警</th><th>机柜</th><th>级别</th><th>状态</th><th>操作</th></tr></thead>
+<tbody id="alarmRows"></tbody>
+</table>
+</section>
+<section>
+<h2>通知日志</h2>
+<div id="log">暂无</div>
+</section>
+</div>
+</main>
+<script>
+async function api(path, options) {
+  const res = await fetch(path, options);
+  if (!res.ok) throw new Error(path + " -> " + res.status);
+  return res.json();
+}
+function esc(text) {
+  return String(text).replace(/[&<>"]/g, function (ch) {
+    return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[ch];
+  });
+}
+async function refreshAll() {
+  await Promise.all([loadHealth(), loadRacks(), loadAlarms(), loadPower(), loadCooling(), loadLog()]);
+}
+async function loadHealth() {
+  try {
+    const data = await api("/api/health");
+    const el = document.getElementById("status");
+    el.textContent = data.status === "ok" ? "正常" : "降级";
+    el.style.background = data.status === "ok" ? "#2e7d32" : "#b26a00";
+  } catch (err) {
+    document.getElementById("status").textContent = "不可达";
+  }
+}
+async function loadRacks() {
+  const racks = await api("/api/racks");
+  const rows = document.getElementById("rackRows");
+  rows.innerHTML = "";
+  for (const rack of racks) {
+    const cls = rack.used_kw > rack.capacity_kw ? "crit" : (rack.sampled ? "ok" : "warn");
+    const state = rack.used_kw > rack.capacity_kw ? "超容" : (rack.sampled ? "正常" : "无采样");
+    const tr = document.createElement("tr");
+    tr.innerHTML = "<td>" + esc(rack.id) + "</td><td>" + esc(rack.capacity_kw) + "</td><td>" + esc(rack.used_kw) +
+      "</td><td>" + esc(rack.temp_c) + "</td><td>" + esc(rack.humidity) + "</td><td><span class=\"badge " + cls + "\">" + state + "</span></td>";
+    rows.appendChild(tr);
+  }
+}
+async function loadPower() {
+  const data = await api("/api/power/state");
+  document.getElementById("powerBox").innerHTML = "供电状态: <b>" + esc(data.state) + "</b> 健康 UPS: " + esc(data.healthy_ups) +
+    " 电池机柜: " + esc(data.racks_battery.join(", ") || "无") + " 切换序号: " + esc(data.switch_seq);
+}
+async function loadCooling() {
+  const data = await api("/api/cooling/units");
+  const summary = data.units.map(function (u) { return u.id + ":" + u.state; }).join(" ");
+  document.getElementById("coolBox").innerHTML = "空调: " + esc(summary);
+}
+async function loadAlarms() {
+  const data = await api("/api/alarms");
+  const rows = document.getElementById("alarmRows");
+  rows.innerHTML = "";
+  for (const alarm of data.alarms) {
+    const cls = alarm.level === "critical" ? "crit" : (alarm.level === "warning" ? "warn" : "ok");
+    const tr = document.createElement("tr");
+    tr.innerHTML = "<td>" + esc(alarm.kind) + "</td><td>" + esc(alarm.rack_id) + "</td><td><span class=\"badge " + cls + "\">" + esc(alarm.level) + "</span></td><td>" + esc(alarm.state) + "</td>" +
+      "<td><button class=\"btn secondary\" onclick=\"ackAlarm('" + esc(alarm.id) + "')\">确认</button></td>";
+    rows.appendChild(tr);
+  }
+}
+async function loadLog() {
+  const data = await api("/api/notifications");
+  const box = document.getElementById("log");
+  box.innerHTML = "";
+  for (const item of data.notifications.slice(-40).reverse()) {
+    const div = document.createElement("div");
+    div.textContent = "[" + item.seq + "] " + item.level + " " + item.kind + " " + item.rack_id + " " + item.message;
+    box.appendChild(div);
+  }
+  if (!data.notifications.length) box.innerHTML = "暂无";
+}
+async function runSample() {
+  await api("/api/sample", { method: "POST" });
+  await refreshAll();
+}
+async function simulateLoss() {
+  await api("/api/power/loss", { method: "POST" });
+  await refreshAll();
+}
+async function simulateRestore() {
+  await api("/api/power/restore", { method: "POST" });
+  await refreshAll();
+}
+async function ackAlarm(id) {
+  await api("/api/alarms/" + encodeURIComponent(id), { method: "POST" });
+  await refreshAll();
+}
+refreshAll();
+setInterval(refreshAll, 10000);
+</script>
+</body>
+</html>
