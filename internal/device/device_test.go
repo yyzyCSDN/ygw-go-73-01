@@ -142,3 +142,48 @@ func TestDevicePoll(t *testing.T) {
 		t.Fatal("D1 should be online")
 	}
 }
+
+func TestDevicePollRetainsUnpolledState(t *testing.T) {
+	capSink := newTestCapSink()
+	alarm := newTestDevAlarm()
+	r := NewRegistry(capSink, alarm)
+	_ = r.RegisterRack("R01")
+	_ = r.Register(model.NewDevice("D1", "R01", "a", 2))
+	_ = r.Register(model.NewDevice("D2", "R01", "b", 2))
+	// Both devices go offline.
+	if err := r.Poll(map[string]bool{"D1": false, "D2": false}, 3); err != nil {
+		t.Fatal(err)
+	}
+	// A later poll only reports D1; D2 must stay offline rather than revert
+	// to a stale (online) snapshot value.
+	if err := r.Poll(map[string]bool{"D1": true}, 4); err != nil {
+		t.Fatal(err)
+	}
+	dev, ok := alarm.DeviceState("D2")
+	if !ok {
+		t.Fatal("D2 state missing from alarm writeback")
+	}
+	if dev.Online {
+		t.Fatalf("D2 online state reverted by stale snapshot: %+v", dev)
+	}
+	// The boundary snapshot written back must reflect the latest device state.
+	snapshot := r.LatestSnapshot()
+	if snapshot == nil || snapshot.Seq != 4 {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	if snapDev := snapshot.Devices["D2"]; snapDev.Online {
+		t.Fatalf("snapshot D2 stale: %+v", snapDev)
+	}
+}
+
+func TestDeviceRecoveryError(t *testing.T) {
+	capSink := newTestCapSink()
+	alarm := newTestDevAlarm()
+	alarm.failRecover = true
+	r := NewRegistry(capSink, alarm)
+	_ = r.RegisterRack("R01")
+	_ = r.Register(model.NewDevice("D1", "R01", "a", 2))
+	if err := r.Recover("D1", 5); err == nil {
+		t.Fatal("recover writeback error must be propagated")
+	}
+}
