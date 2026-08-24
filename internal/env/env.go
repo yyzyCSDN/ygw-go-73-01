@@ -109,7 +109,10 @@ func (s *Sampler) Read(rackID string) (*model.EnvSample, bool) {
 	defer s.mu.Unlock()
 	sample, ok := s.readings[rackID]
 	if !ok || !sample.Collected {
-		return nil, false
+		// 无采样数据的机柜返回明确的空结果（非空零值，Collected=false），
+		// 避免上层解引用空指针导致 panic。
+		empty := model.EnvSample{}
+		return &empty, false
 	}
 	copySample := sample
 	return &copySample, true

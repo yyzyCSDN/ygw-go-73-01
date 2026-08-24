@@ -303,7 +303,11 @@ func (m *Manager) EvaluateRack(rackID string) error {
 	if reader == nil {
 		return nil
 	}
-	sample, _ := reader.Read(rackID)
+	sample, ok := reader.Read(rackID)
+	if !ok || sample == nil {
+		// 没有采样数据的机柜返回明确的空结果，不触发告警也不报错。
+		return nil
+	}
 	if sample.HighTemp(26.0) {
 		level := TempLevel(sample.TempC, 26.0)
 		message := fmt.Sprintf("rack %s temperature %.1f exceeds threshold", rackID, sample.TempC)
