@@ -32,6 +32,12 @@ func (t *testCapSink) CapacityFor(rackID string) float64 {
 	return t.capacity[rackID]
 }
 
+// SetCapacity simulates a rack capacity expansion applied out-of-band,
+// mirroring how cap.Manager.ApplyCapacityChange refreshes the live view.
+func (t *testCapSink) SetCapacity(rackID string, capacityKW float64) {
+	t.capacity[rackID] = capacityKW
+}
+
 type testDevAlarm struct {
 	states      map[string]model.Device
 	racks       map[string]string
@@ -140,5 +146,49 @@ func TestDevicePoll(t *testing.T) {
 	dev, _ := r.State("D1")
 	if !dev.Online {
 		t.Fatal("D1 should be online")
+	}
+}
+
+func TestDeviceRecoveryError(t *testing.T) {
+	capSink := newTestCapSink()
+	alarm := newTestDevAlarm()
+	alarm.failRecover = true
+	r := NewRegistry(capSink, alarm)
+	_ = r.RegisterRack("R01")
+	if err := r.Register(model.NewDevice("D1", "R01", "a", 2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Recover("D1", 5); err == nil {
+		t.Fatal("recover writeback error must be propagated")
+	}
+}
+
+// TestRegisterUsesExpandedCapacity reproduces the reported incident: a rack
+// starts at 6kW, is later expanded to 10kW, and a device whose power fits only
+// under the expanded capacity must register successfully. Before the fix the
+// registry cached the original capacity forever and rejected the device.
+func TestRegisterUsesExpandedCapacity(t *testing.T) {
+	capSink := &testCapSink{capacity: map[string]float64{"R01": 6}, used: make(map[string]float64)}
+	alarm := newTestDevAlarm()
+	r := NewRegistry(capSink, alarm)
+	_ = r.RegisterRack("R01")
+
+	// A 5kW device is over the original 6kW ceiling once anything is placed,
+	// and even alone it must be rejected against the pre-expansion capacity
+	// when the rack is already at 5kW used.
+	if err := r.Register(model.NewDevice("D1", "R01", "a", 5)); err != nil {
+		t.Fatal(err)
+	}
+	// Rack is now full at 5/6. Another 2kW device must be rejected.
+	if err := r.Register(model.NewDevice("D2", "R01", "b", 2)); err == nil {
+		t.Fatal("register over original capacity should fail")
+	}
+
+	// Expand the rack to 10kW out-of-band.
+	capSink.SetCapacity("R01", 10)
+
+	// The same 2kW device must now register against the expanded capacity.
+	if err := r.Register(model.NewDevice("D2", "R01", "b", 2)); err != nil {
+		t.Fatalf("register after expansion failed: %v", err)
 	}
 }

@@ -35,6 +35,38 @@ func TestCapacityLifecycle(t *testing.T) {
 	}
 }
 
+// TestExpansionLetsNewDeviceFit reproduces the reported incident: a rack is
+// expanded from 6kW to 10kW, after which a new device must be judged against
+// the new capacity rather than the stale pre-expansion value.
+func TestExpansionLetsNewDeviceFit(t *testing.T) {
+	m := NewManager()
+	if err := m.RegisterRack("R01", 6); err != nil {
+		t.Fatal(err)
+	}
+	// Fill the rack up to its original 6kW ceiling.
+	if err := m.Reserve("R01", 6); err != nil {
+		t.Fatal(err)
+	}
+	// Before expansion, an additional 1kW device must be rejected.
+	if err := m.Reserve("R01", 1); err == nil {
+		t.Fatal("reserve above old capacity should fail")
+	}
+	// Expand the rack to 10kW.
+	if err := m.ApplyCapacityChange("R01", 10); err != nil {
+		t.Fatal(err)
+	}
+	// The capacity view must reflect the expansion immediately.
+	if got := m.CapacityFor("R01"); got != 10 {
+		t.Fatalf("capacity after expansion = %v", got)
+	}
+	// A new 4kW device now fits under the expanded capacity (4 used free
+	// room of 4kW). Before the fix, Reserve read the stale snapshot (6)
+	// and rejected this as over capacity.
+	if err := m.Reserve("R01", 4); err != nil {
+		t.Fatalf("reserve after expansion failed: %v", err)
+	}
+}
+
 func TestPlanHelpers(t *testing.T) {
 	if !CanFit(10, 4, 6) || CanFit(10, 4, 7) {
 		t.Fatal("CanFit wrong")

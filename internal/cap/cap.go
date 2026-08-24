@@ -50,7 +50,13 @@ func (m *Manager) ApplyCapacityChange(rackID string, capacityKW float64) error {
 	if capacityKW < 0 {
 		return fmt.Errorf("%w: negative capacity %s", ErrCapacity, rackID)
 	}
+	// Keep the read view in sync with the live capacity so that capacity
+	// changes take effect immediately for subsequent CapacityFor/Reserve
+	// calls. Without this, an expansion (e.g. 6kW -> 10kW) leaves the
+	// snapshot stale and new devices are still judged against the old
+	// capacity.
 	m.capacity[rackID] = capacityKW
+	m.snapshot[rackID] = capacityKW
 	m.generation++
 	return nil
 }

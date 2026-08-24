@@ -81,14 +81,11 @@ func (r *Registry) Register(dev model.Device) error {
 		r.mu.Unlock()
 		return fmt.Errorf("%w: %s", ErrUnknownRack, dev.RackID)
 	}
-	capacity := r.cached[dev.RackID]
-	if capacity <= 0 {
-		capacity = r.capSink.CapacityFor(dev.RackID)
-		r.cached[dev.RackID] = capacity
-	}
+	capacity := r.capSink.CapacityFor(dev.RackID)
+	r.cached[dev.RackID] = capacity
 	r.mu.Unlock()
 	if dev.PowerKW > capacity {
-		return fmt.Errorf("%w: rack %s needs %.1f but cached capacity is %.1f", ErrCapacity, dev.RackID, dev.PowerKW, capacity)
+		return fmt.Errorf("%w: rack %s needs %.1f but capacity is %.1f", ErrCapacity, dev.RackID, dev.PowerKW, capacity)
 	}
 	if err := r.capSink.Reserve(dev.RackID, dev.PowerKW); err != nil {
 		return err
